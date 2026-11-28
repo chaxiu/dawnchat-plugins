@@ -53,6 +53,26 @@
       </div>
     </div>
     <ChatImageStrip v-if="displayImages.length > 0" :images="displayImages" />
+    <div v-if="codeMode" class="tool-codemode">
+      <ul v-if="codeMode.toolCalls.length > 0" class="tool-codemode-list">
+        <li
+          v-for="(call, idx) in codeMode.toolCalls"
+          :key="`${call.tool}-${idx}`"
+          class="tool-codemode-item"
+          :data-status="call.status"
+        >
+          <span class="tool-codemode-dot" :data-status="call.status" aria-hidden="true" />
+          <span class="tool-codemode-name">{{ call.tool }}</span>
+          <span v-if="call.inputPreview" class="tool-codemode-input" :title="call.inputPreview">
+            {{ call.inputPreview }}
+          </span>
+        </li>
+      </ul>
+      <details v-if="codeMode.code" class="tool-code-disclosure">
+        <summary class="tool-code-summary">{{ toolCodeToggleLabel }}</summary>
+        <pre class="tool-pre tool-code-pre"><code>{{ codeMode.code }}</code></pre>
+      </details>
+    </div>
     <div v-if="showDetails" class="tool-details">
       <template v-if="isReadKind || isWriteKind">
         <div class="tool-details-scroll">
@@ -92,7 +112,7 @@
 import { computed, ref } from "vue";
 import { ChevronRight, Info, Wrench } from "lucide-vue-next";
 
-import type { ChatImageInfo, ChatToolDisplayMeta } from "../types";
+import type { ChatCodeModeMeta, ChatImageInfo, ChatToolDisplayMeta } from "../types";
 import ChatCodeBlock from "./ChatCodeBlock.vue";
 import ChatImageStrip from "./ChatImageStrip.vue";
 import FloatingPopover from "./FloatingPopover.vue";
@@ -108,11 +128,13 @@ const props = withDefaults(
     toolInputAriaLabel?: string;
     toolInputTitle?: string;
     toolNameLabel?: string;
+    toolCodeToggleLabel?: string;
   }>(),
   {
     toolInputAriaLabel: "View tool input",
     toolInputTitle: "Tool Input",
     toolNameLabel: "Tool",
+    toolCodeToggleLabel: "View code",
   }
 );
 
@@ -182,6 +204,14 @@ const displayImages = computed((): ChatImageInfo[] => {
       && typeof image.mime === "string"
       && image.mime.startsWith("image/"),
   );
+});
+const codeMode = computed((): ChatCodeModeMeta | null => {
+  const meta = props.display?.codeMode;
+  if (!meta) return null;
+  const toolCalls = Array.isArray(meta.toolCalls) ? meta.toolCalls : [];
+  const code = typeof meta.code === "string" ? meta.code.trim() : "";
+  if (toolCalls.length === 0 && !code) return null;
+  return { toolCalls, code };
 });
 const isReadKind = computed(() => displayModel.value.kind === "read");
 const isWriteKind = computed(() => displayModel.value.kind === "write");
@@ -412,5 +442,84 @@ const showDetails = computed(() => {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+.tool-codemode {
+  margin-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  max-width: min(100%, 740px);
+  width: min(100%, 740px);
+}
+
+.tool-codemode-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.tool-codemode-item {
+  display: flex;
+  align-items: center;
+  gap: 0.36rem;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  min-width: 0;
+}
+
+.tool-codemode-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: var(--color-text-secondary);
+}
+
+.tool-codemode-dot[data-status="completed"] {
+  background: #2f855a;
+}
+
+.tool-codemode-dot[data-status="error"] {
+  background: #d9534f;
+}
+
+.tool-codemode-dot[data-status="running"],
+.tool-codemode-dot[data-status="pending"] {
+  background: var(--color-primary);
+}
+
+.tool-codemode-name {
+  flex: 0 0 auto;
+  color: var(--color-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+.tool-codemode-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+.tool-code-disclosure {
+  font-size: 0.74rem;
+  color: var(--color-text-secondary);
+}
+
+.tool-code-summary {
+  cursor: pointer;
+  user-select: none;
+  width: fit-content;
+}
+
+.tool-code-summary:hover {
+  color: var(--color-text);
 }
 </style>

@@ -15,6 +15,7 @@
               :tool-input-aria-label="mergedLabels.toolInputAriaLabel"
               :tool-input-title="mergedLabels.toolInputTitle"
               :tool-name-label="mergedLabels.toolNameLabel"
+              :tool-code-toggle-label="mergedLabels.toolCodeToggleLabel"
               @toggle-reasoning="toggleReasoning(timeline.item.id, timeline.item.isStreaming)"
               @file-open="(path) => emit('file-open', path)"
             />
@@ -27,6 +28,7 @@
             :tool-input-aria-label="mergedLabels.toolInputAriaLabel"
             :tool-input-title="mergedLabels.toolInputTitle"
             :tool-name-label="mergedLabels.toolNameLabel"
+            :tool-code-toggle-label="mergedLabels.toolCodeToggleLabel"
             @toggle-reasoning="toggleReasoning(timeline.item.id, timeline.item.isStreaming)"
             @file-open="(path) => emit('file-open', path)"
           />

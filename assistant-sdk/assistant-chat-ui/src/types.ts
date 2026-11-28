@@ -7,6 +7,17 @@ export interface ChatImageInfo {
   alt?: string;
 }
 
+export interface ChatExecuteToolCall {
+  tool: string;
+  status: "pending" | "running" | "completed" | "error";
+  inputPreview?: string;
+}
+
+export interface ChatCodeModeMeta {
+  toolCalls: ChatExecuteToolCall[];
+  code: string;
+}
+
 export interface ChatToolDisplayMeta {
   kind: "read" | "write" | "search" | "bash" | "other";
   renderMode: "inline" | "collapsible";
@@ -36,11 +47,15 @@ export interface ChatToolDisplayMeta {
   hiddenLineCount: number;
   /** Image attachments from tool results (e.g. MCP screenshots). */
   images?: ChatImageInfo[];
+  /** Structured Code Mode (`execute`) inner tool calls and collapsible script. */
+  codeMode?: ChatCodeModeMeta;
 }
 
 export interface ChatRenderItem {
   id: string;
   type: ChatRenderItemType;
+  /** Original raw part type preserved for diagnostics and unknown fallback rendering. */
+  partType?: string;
   text?: string;
   tool?: string;
   status?: string;
@@ -113,6 +128,8 @@ export interface ChatTaskInfo {
   id: string;
   title: string;
   status?: "pending" | "running" | "completed" | "failed" | string;
+  /** Child OpenCode session ID for subagent/task drill-down inspection. */
+  childSessionId?: string;
   summary?: string;
   agentLabel?: string;
   /** Short model name shown as a badge on the task card, e.g. "gpt-5.1". */
@@ -184,6 +201,7 @@ export interface ChatMessageListLabels {
   toolInputAriaLabel: string;
   toolInputTitle: string;
   toolNameLabel: string;
+  toolCodeToggleLabel?: string;
   planSwitchLabel: string;
   planQuickSwitchTip: string;
   permissionRequiredLabel: string;
@@ -216,6 +234,7 @@ export const DEFAULT_CHAT_MESSAGE_LIST_LABELS: ChatMessageListLabels = {
   toolInputAriaLabel: "View tool input",
   toolInputTitle: "Tool Input",
   toolNameLabel: "Tool",
+  toolCodeToggleLabel: "View code",
   planSwitchLabel: "Switch to Build",
   planQuickSwitchTip: "Once planning is complete, switch to Build to execute.",
   permissionRequiredLabel: "Permission required",

@@ -1,10 +1,34 @@
 import type {
   ChatImageInfo,
   ChatRenderItem,
-  ChatTaskInfo,
   ChatTimelineItem,
   ChatToolDisplayMeta,
 } from "../types";
+import { extractLocalCliTaskInfo } from "./localCliTaskInfo";
+import {
+  buildExecuteCodeModeDisplay,
+  buildShellToolDisplay,
+  extractSubagentTaskInfo,
+  formatV2SystemPartNotice,
+  isShellToolName,
+  isSubagentToolName,
+  isV2SystemPartType,
+  parseSubagentReport,
+  reconcileSubagentReportInItems,
+  tryHandleV2SystemPart,
+  type ParsedSubagentReport,
+} from "./v2ToolAdapters";
+
+export {
+  extractLocalCliTaskInfo,
+  extractSubagentTaskInfo,
+  formatV2SystemPartNotice,
+  isShellToolName,
+  isSubagentToolName,
+  isV2SystemPartType,
+  parseSubagentReport,
+  type ParsedSubagentReport,
+};
 
 export interface AgentLoopLikeToolCall {
   id: string;
@@ -66,6 +90,7 @@ export interface AgentLoopTranscriptProjection {
 interface ToolDisplayBuildOptions {
   toolName: string;
   input?: unknown;
+  metadata?: unknown;
   result?: unknown;
   status: "pending" | "completed" | "error";
   getToolDescription?: (toolName: string) => string;
@@ -184,6 +209,7 @@ function buildToolTitle(
 function buildToolDisplay({
   toolName,
   input,
+  metadata,
   result,
   status,
   getToolDescription,
@@ -201,6 +227,27 @@ function buildToolDisplay({
       && "ok" in result
       && (result as { ok?: boolean }).ok === false
     );
+
+  if (toolName.trim().toLowerCase() === "execute") {
+    return buildExecuteCodeModeDisplay({
+      input,
+      metadata,
+      resultText: detailsText,
+      isError,
+      images,
+    });
+  }
+
+  if (isShellToolName(toolName)) {
+    return buildShellToolDisplay({
+      toolName,
+      input,
+      resultText: detailsText,
+      title,
+      isError,
+      images,
+    });
+  }
 
   return {
     kind: "other",
@@ -250,7 +297,9 @@ function getAssistantContentText(message: AgentLoopLikeMessage): string {
 function normalizePartType(part: AgentLoopLikeMessagePart): string {
   const rawType = String(part.type || "").trim().toLowerCase();
   if (!rawType) return "unknown";
-  if (rawType === "step-start" || rawType === "step-finish") return "step";
+  if (rawType === "step-start" || rawType === "step-finish" || isV2SystemPartType(rawType)) {
+    return "step";
+  }
   return rawType;
 }
 
@@ -328,8 +377,9 @@ function createToolRenderItem(
 ): ChatRenderItem {
   const state = toRecord(part.state);
   const status = getPartStatus(part, fallbackStatus);
-  const toolName = String(part.tool || "tool");
+  const toolName = String(part.tool || part.name || "tool");
   const input = state.input ?? part.input;
+  const metadata = state.metadata ?? part.metadata;
   const error = state.error ?? part.error;
   const output = state.output ?? part.output;
   const result = error !== undefined ? { ok: false, error } : output !== undefined ? { ok: true, output } : undefined;
@@ -345,6 +395,7 @@ function createToolRenderItem(
     toolDisplay: buildToolDisplay({
       toolName,
       input,
+      metadata,
       result,
       status,
       getToolDescription: options.getToolDescription,
@@ -358,7 +409,7 @@ function createToolRenderItem(
 function appendPartTimelineItems(
   items: ChatTimelineItem[],
   toolItemByCallId: Map<string, ChatRenderItem>,
-  role: "user" | "assistant",
+  role: "user" | "assistant" | "system",
   parts: AgentLoopLikeMessagePart[],
   options: AgentLoopTranscriptToTimelineItemsOptions,
   index: number,
@@ -366,8 +417,23 @@ function appendPartTimelineItems(
 ) {
   parts.forEach((part, partIndex) => {
     const id = String(part.id || `${role}-part-${index}-${partIndex}`);
+    const rawType = String(part.type || "").trim().toLowerCase();
+
+    if (tryHandleV2SystemPart(items, part, id, index, partIndex)) {
+      return;
+    }
+
     const type = normalizePartType(part);
     if (type === "tool") {
+      const subagentTask = extractSubagentTaskInfo(part);
+      if (subagentTask) {
+        items.push({
+          id: `${role}-task-${index}-${partIndex}`,
+          kind: "task",
+          task: subagentTask,
+        });
+        return;
+      }
       const toolItem = createToolRenderItem(
         part,
         options,
@@ -430,7 +496,12 @@ function appendPartTimelineItems(
       return;
     }
 
-    const itemType = type === "text" || type === "reasoning" || type === "step" ? type : "unknown";
+    const itemType =
+      role === "system" && type === "text"
+        ? "step"
+        : type === "text" || type === "reasoning" || type === "step"
+          ? type
+          : "unknown";
     items.push({
       id: `${role}-${itemType}-${index}-${partIndex}`,
       kind: "part",
@@ -438,18 +509,22 @@ function appendPartTimelineItems(
       item: {
         id,
         type: itemType,
+        ...(rawType ? { partType: rawType } : {}),
         text: String(part.text || ""),
         reason: String(part.reason || ""),
         callID: getPartCallId(part),
         raw: part,
-        isStreaming: isAssistantPartStreaming({
-          role,
-          type: itemType,
-          partIndex,
-          parts,
-          isRunning: options.isRunning,
-          isCurrentAssistantTurn,
-        }),
+        isStreaming:
+          role === "system"
+            ? false
+            : isAssistantPartStreaming({
+                role,
+                type: itemType,
+                partIndex,
+                parts,
+                isRunning: options.isRunning,
+                isCurrentAssistantTurn,
+              }),
       },
     });
   });
@@ -499,6 +574,25 @@ export function projectAgentLoopTranscript(
         appendPartTimelineItems(items, toolItemByCallId, "user", parts, options, index, false);
         return;
       }
+      const userText = typeof message.content === "string" ? message.content : stringifyContent(message.content);
+      const inlineReport = parseSubagentReport({ text: userText });
+      if (inlineReport) {
+        if (!reconcileSubagentReportInItems(items, inlineReport)) {
+          items.push({
+            id: `system-step-${index}`,
+            kind: "part",
+            role: "system",
+            item: {
+              id: `system-subagent-report-${index}`,
+              type: "step",
+              partType: "subagent-report",
+              text: formatV2SystemPartNotice({ type: "subagent-report", text: userText }),
+              isStreaming: false,
+            },
+          });
+        }
+        return;
+      }
       items.push({
         id: `user-${index}`,
         kind: "part",
@@ -506,7 +600,35 @@ export function projectAgentLoopTranscript(
         item: {
           id: `user-text-${index}`,
           type: "text",
-          text: typeof message.content === "string" ? message.content : stringifyContent(message.content),
+          text: userText,
+          isStreaming: false,
+        },
+      });
+      return;
+    }
+
+    if (message.role === "system") {
+      if (parts.length > 0) {
+        appendPartTimelineItems(items, toolItemByCallId, "system", parts, options, index, false);
+        return;
+      }
+      const systemText =
+        typeof message.content === "string" ? message.content.trim() : stringifyContent(message.content).trim();
+      if (!systemText) return;
+      const inlineReport = parseSubagentReport({ text: systemText });
+      if (inlineReport) {
+        if (reconcileSubagentReportInItems(items, inlineReport)) return;
+      }
+      items.push({
+        id: `system-${index}`,
+        kind: "part",
+        role: "system",
+        item: {
+          id: `system-step-${index}`,
+          type: "step",
+          text: inlineReport
+            ? formatV2SystemPartNotice({ type: "subagent-report", text: systemText })
+            : systemText,
           isStreaming: false,
         },
       });
@@ -648,138 +770,5 @@ export function agentLoopTranscriptToTimelineItems(
   options: AgentLoopTranscriptToTimelineItemsOptions
 ): ChatTimelineItem[] {
   return projectAgentLoopTranscript(transcript, options).timelineItems;
-}
-
-function parseJsonRecord(raw: unknown): Record<string, unknown> {
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    return raw as Record<string, unknown>;
-  }
-  if (typeof raw === "string" && raw.trim().startsWith("{")) {
-    try {
-      const parsed = JSON.parse(raw);
-      return toRecord(parsed);
-    } catch {
-      return {};
-    }
-  }
-  return {};
-}
-
-function lastNonEmptyLine(text: string): string {
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  return lines[lines.length - 1]?.slice(0, 180) || "";
-}
-
-/**
- * Extracts a `ChatTaskInfo` with `expandableInline: true` from a `munk_local_cli_exec`
- * tool part or render item (supports both live `state.metadata` via SSE and historical `state.output`).
- */
-export function extractLocalCliTaskInfo(partOrItem: unknown): ChatTaskInfo | null {
-  const root = toRecord(partOrItem);
-  const raw = Object.keys(toRecord(root.raw)).length > 0 ? toRecord(root.raw) : root;
-  const toolName = String(raw.tool || root.tool || raw.name || "").trim();
-  if (toolName !== "munk_local_cli_exec") {
-    return null;
-  }
-
-  const state = toRecord(raw.state);
-  const input = parseJsonRecord(state.input ?? raw.input);
-  const metadata = toRecord(state.metadata);
-  const parsedOutput = parseJsonRecord(state.output ?? raw.output);
-
-  const provider = String(
-    metadata.provider || input.provider || parsedOutput.provider || "local-cli",
-  ).trim();
-  const model = String(
-    metadata.model || input.model || parsedOutput.model || "",
-  ).trim();
-  const mode = String(
-    metadata.mode || input.mode || "write",
-  ).trim();
-
-  const rawStatus = String(
-    metadata.status || parsedOutput.status || state.status || raw.status || root.status || "running",
-  ).trim();
-
-  const providerTitle =
-    provider === "claude-cli"
-      ? "Claude CLI"
-      : provider === "cursor-cli"
-        ? "Cursor CLI"
-        : provider;
-
-  const title =
-    String(
-      metadata.description ||
-        state.title ||
-        raw.title ||
-        input.description ||
-        `${providerTitle} (${mode})`,
-    ).trim() || `${providerTitle} (${mode})`;
-
-  const agentLabel = [provider, model, mode].filter(Boolean).join(" · ");
-
-  const output = String(
-    metadata.liveOutput ||
-      parsedOutput.output ||
-      parsedOutput.message ||
-      (typeof state.output === "string" && !state.output.trim().startsWith("{") ? state.output : "") ||
-      (typeof state.error === "string" ? state.error : ""),
-  ).trim();
-
-  const rawSummary = String(
-    metadata.summaryLine ||
-      parsedOutput.message ||
-      lastNonEmptyLine(output) ||
-      "",
-  ).trim();
-  const summary = lastNonEmptyLine(rawSummary) || undefined;
-
-  const prompt = String(metadata.prompt || input.prompt || "").trim() || undefined;
-
-  const rawScopes = Array.isArray(metadata.writeScope)
-    ? metadata.writeScope
-    : Array.isArray(input.write_scope)
-      ? input.write_scope
-      : [];
-  const writeScope = rawScopes
-    .map((item) => String(item || "").trim())
-    .filter(Boolean);
-
-  const durationMs =
-    typeof metadata.durationMs === "number"
-      ? metadata.durationMs
-      : typeof parsedOutput.durationMs === "number"
-        ? parsedOutput.durationMs
-        : undefined;
-
-  const exitCode =
-    typeof metadata.exitCode === "number"
-      ? metadata.exitCode
-      : typeof parsedOutput.exitCode === "number"
-        ? parsedOutput.exitCode
-        : null;
-
-  const id = String(
-    raw.callID || raw.callId || root.callID || raw.id || root.id || "local-cli-task",
-  ).trim();
-
-  return {
-    id,
-    title,
-    status: rawStatus,
-    ...(summary ? { summary } : {}),
-    ...(agentLabel ? { agentLabel } : {}),
-    expandableInline: true,
-    ...(prompt ? { prompt } : {}),
-    ...(output ? { output } : {}),
-    ...(writeScope.length > 0 ? { writeScope } : {}),
-    ...(mode ? { mode } : {}),
-    ...(durationMs !== undefined ? { durationMs } : {}),
-    exitCode,
-  };
 }
 

@@ -525,4 +525,172 @@ describe("agentLoopTranscriptToTimelineItems", () => {
     expect(info?.summary?.includes("\n")).toBe(false);
     expect((info?.summary ?? "").length).toBeLessThanOrEqual(180);
   });
+
+  it("projects v2 subagent tool parts as task cards and reconciles subagent-report", () => {
+    const transcript: AgentLoopLikeMessage[] = [
+      {
+        role: "assistant",
+        content: "",
+        parts: [
+          {
+            id: "prt_sub_1",
+            type: "tool",
+            tool: "subagent",
+            callID: "call_sub_1",
+            state: {
+              status: "completed",
+              input: { agent: "scout", description: "Audit plugins" },
+              metadata: {
+                sessionID: "ses_scout_10",
+                model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+              },
+            },
+          },
+        ],
+      },
+      {
+        role: "system",
+        content: "",
+        parts: [
+          {
+            id: "rep_1",
+            type: "subagent-report",
+            childSessionId: "ses_scout_10",
+            agent: "scout",
+            status: "completed",
+            summary: "Found 2 outdated hooks.",
+            text: '<background-result kind="subagent" sessionID="ses_scout_10">Found 2 outdated hooks.</background-result>',
+          },
+        ],
+      },
+    ];
+
+    const items = agentLoopTranscriptToTimelineItems(transcript, { isRunning: false });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "task",
+      task: {
+        id: "call_sub_1",
+        childSessionId: "ses_scout_10",
+        title: "Audit plugins",
+        agentLabel: "scout",
+        modelLabel: "claude-sonnet-4",
+        modelTitle: "anthropic/claude-sonnet-4",
+        status: "completed",
+        summary: "Found 2 outdated hooks.",
+      },
+    });
+  });
+
+  it("projects execute (Code Mode) tool parts with metadata.toolCalls and collapsible code", () => {
+    const transcript: AgentLoopLikeMessage[] = [
+      {
+        role: "assistant",
+        content: "",
+        parts: [
+          {
+            id: "prt_exec_1",
+            type: "tool",
+            tool: "execute",
+            callID: "call_exec_1",
+            state: {
+              status: "completed",
+              input: { code: "return await tools.playwright_click({ selector: '#ok' });" },
+              metadata: {
+                toolCalls: [
+                  { tool: "playwright_click", status: "completed", input: { selector: "#ok" } },
+                ],
+              },
+              output: "done",
+            },
+          },
+        ],
+      },
+    ];
+
+    const items = agentLoopTranscriptToTimelineItems(transcript, { isRunning: false });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "part",
+      item: {
+        type: "tool",
+        tool: "execute",
+        toolDisplay: {
+          title: "execute",
+          argsPreview: "✓ playwright_click (selector=#ok)",
+          codeMode: {
+            code: "return await tools.playwright_click({ selector: '#ok' });",
+            toolCalls: [
+              { tool: "playwright_click", status: "completed", inputPreview: "selector=#ok" },
+            ],
+          },
+        },
+      },
+    });
+  });
+
+  it("recognizes shell alongside bash as kind=bash tool display", () => {
+    const transcript: AgentLoopLikeMessage[] = [
+      {
+        role: "assistant",
+        content: "",
+        parts: [
+          {
+            id: "prt_sh_1",
+            type: "tool",
+            tool: "shell",
+            callID: "call_sh_1",
+            state: {
+              status: "completed",
+              input: { command: "git status -s" },
+              output: "M src/types.ts",
+            },
+          },
+        ],
+      },
+    ];
+
+    const items = agentLoopTranscriptToTimelineItems(transcript, { isRunning: false });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "part",
+      item: {
+        type: "tool",
+        toolDisplay: {
+          kind: "bash",
+          command: "git status -s",
+          argsPreview: "git status -s",
+        },
+      },
+    });
+  });
+
+  it("maps v2 system parts (skill, compaction, switched) to compact system step items", () => {
+    const transcript: AgentLoopLikeMessage[] = [
+      {
+        role: "system",
+        content: "",
+        parts: [
+          { id: "p_sk", type: "skill", name: "vue", text: "skill prompt" },
+          { id: "p_cmp", type: "compaction", reason: "auto" },
+          { id: "p_ag", type: "agent-switched", agent: "coding" },
+          {
+            id: "p_md",
+            type: "model-switched",
+            model: { providerID: "openai", id: "gpt-5" },
+          },
+          { id: "p_loc", type: "location-switched", location: { directory: "/repo" } },
+        ],
+      },
+    ];
+
+    const items = agentLoopTranscriptToTimelineItems(transcript, { isRunning: false });
+    expect(items.map((item) => (item.kind === "part" ? `${item.role}:${item.item.type}:${item.item.text}` : item.kind))).toEqual([
+      "system:step:Skill loaded · vue",
+      "system:step:Context compacted (auto)",
+      "system:step:Switched agent to coding",
+      "system:step:Switched model to openai/gpt-5",
+      "system:step:Switched workspace to /repo",
+    ]);
+  });
 });

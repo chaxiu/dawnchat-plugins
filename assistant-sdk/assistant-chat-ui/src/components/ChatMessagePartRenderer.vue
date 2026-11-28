@@ -10,6 +10,7 @@
     :tool-input-aria-label="toolInputAriaLabel"
     :tool-input-title="toolInputTitle"
     :tool-name-label="toolNameLabel"
+    :tool-code-toggle-label="toolCodeToggleLabel"
     @file-open="(path) => emit('file-open', path)"
   />
   <ChatPartReasoning
@@ -19,7 +20,7 @@
     @toggle="emit('toggle-reasoning')"
   />
   <ChatPartStep v-else-if="item.type === 'step'" :text="item.text" />
-  <ChatPartUnknown v-else :text="item.text" />
+  <ChatPartUnknown v-else :text="item.text" :part-type="item.partType" :raw="item.raw" />
 </template>
 
 <script setup lang="ts">
@@ -37,6 +38,7 @@ defineProps<{
   toolInputAriaLabel?: string;
   toolInputTitle?: string;
   toolNameLabel?: string;
+  toolCodeToggleLabel?: string;
 }>();
 
 const emit = defineEmits<{
