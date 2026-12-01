@@ -1,5 +1,8 @@
 import type {
   ChatCodeModeMeta,
+  ChatCompactionMeta,
+  ChatCompactionStatus,
+  ChatCompactionTokens,
   ChatExecuteToolCall,
   ChatImageInfo,
   ChatTaskInfo,
@@ -241,6 +244,89 @@ export function reconcileSubagentReportInItems(
   return false;
 }
 
+export function parseCompactionPart(part: Record<string, unknown>): ChatCompactionMeta {
+  const rawStatus = asString(part.status).toLowerCase();
+  const status: ChatCompactionStatus =
+    rawStatus === "running" || rawStatus === "started" || rawStatus === "delta"
+      ? "running"
+      : rawStatus === "failed" || rawStatus === "error"
+        ? "failed"
+        : "completed";
+  const reason = asString(part.reason) || undefined;
+  const errorRecord = toRecord(part.error);
+  const errorText =
+    status === "failed"
+      ? asString(part.error) || asString(errorRecord.message) || undefined
+      : undefined;
+  const errorType =
+    asString(part.errorType) ||
+    asString(errorRecord.type) ||
+    undefined;
+  const summary =
+    status === "failed" ? undefined : asString(part.summary) || asString(part.text) || undefined;
+  const tokens = parseCompactionTokens(part.tokens);
+  const usageText =
+    asString(part.usageText) || formatCompactionUsage(tokens) || undefined;
+  const model = asString(part.model) || undefined;
+  const meta: ChatCompactionMeta = {
+    status,
+    ...(reason ? { reason } : {}),
+    ...(summary ? { summary } : {}),
+    ...(errorText ? { error: errorText } : {}),
+    ...(errorType ? { errorType } : {}),
+    ...(usageText ? { usageText } : {}),
+    ...(tokens ? { tokens } : {}),
+    ...(model ? { model } : {}),
+    ...(part.native === true ? { native: true } : {}),
+  };
+  return meta;
+}
+
+function parseCompactionTokens(value: unknown): ChatCompactionTokens | undefined {
+  const record = toRecord(value);
+  if (Object.keys(record).length === 0) return undefined;
+  const cache = toRecord(record.cache);
+  const pick = (...candidates: unknown[]): number | undefined => {
+    for (const candidate of candidates) {
+      const numeric = typeof candidate === "number" ? candidate : Number(asString(candidate));
+      if (Number.isFinite(numeric) && numeric > 0) return numeric;
+    }
+    return undefined;
+  };
+  const tokens: ChatCompactionTokens = {
+    input: pick(record.input),
+    output: pick(record.output),
+    reasoning: pick(record.reasoning),
+    cacheRead: pick(cache.read, record.cacheRead),
+    cacheWrite: pick(cache.write, record.cacheWrite),
+  };
+  const hasValue = Object.values(tokens).some((entry) => typeof entry === "number");
+  return hasValue ? tokens : undefined;
+}
+
+function formatCompactionTokenCount(value: number): string {
+  if (value >= 1_000_000) return `${trimTrailingZero(value / 1_000_000)}M`;
+  if (value >= 1_000) return `${trimTrailingZero(value / 1_000)}K`;
+  return String(Math.round(value));
+}
+
+function trimTrailingZero(value: number): string {
+  const fixed = value >= 100 ? Math.round(value).toString() : value.toFixed(1);
+  return fixed.endsWith(".0") ? fixed.slice(0, -2) : fixed;
+}
+
+export function formatCompactionUsage(tokens: ChatCompactionTokens | undefined): string {
+  if (!tokens) return "";
+  const totalIn = (tokens.input ?? 0) + (tokens.cacheRead ?? 0) + (tokens.cacheWrite ?? 0);
+  const totalOut = (tokens.output ?? 0) + (tokens.reasoning ?? 0);
+  if (totalIn > 0 && totalOut > 0) {
+    return `${formatCompactionTokenCount(totalIn)} → ${formatCompactionTokenCount(totalOut)}`;
+  }
+  if (totalIn > 0) return `in ${formatCompactionTokenCount(totalIn)}`;
+  if (totalOut > 0) return `out ${formatCompactionTokenCount(totalOut)}`;
+  return "";
+}
+
 export function tryHandleV2SystemPart(
   items: ChatTimelineItem[],
   part: Record<string, unknown>,
@@ -269,6 +355,24 @@ export function tryHandleV2SystemPart(
     return true;
   }
   if (!isV2SystemPartType(rawType)) return false;
+  if (rawType === "compaction") {
+    const compaction = parseCompactionPart(part);
+    items.push({
+      id: `system-${rawType}-${index}-${partIndex}`,
+      kind: "part",
+      role: "system",
+      item: {
+        id,
+        type: "compaction",
+        partType: rawType,
+        compaction,
+        text: formatV2SystemPartNotice(part),
+        raw: part,
+        isStreaming: compaction.status === "running",
+      },
+    });
+    return true;
+  }
   items.push({
     id: `system-step-${index}-${partIndex}`,
     kind: "part",
@@ -302,8 +406,14 @@ export function formatV2SystemPartNotice(part: Record<string, unknown>): string 
     return name ? `Skill loaded · ${name}` : "Skill loaded";
   }
   if (type === "compaction") {
-    const reason = asString(part.reason);
-    return reason ? `Context compacted (${reason})` : "Context compacted";
+    const meta = parseCompactionPart(part);
+    if (meta.status === "running") return "Compacting context…";
+    if (meta.status === "failed") {
+      if (meta.errorType === "aborted") return "Context compaction cancelled";
+      if (meta.errorType === "compaction.interrupted") return "Context compaction interrupted";
+      return "Context compaction failed";
+    }
+    return meta.reason ? `Context compacted (${meta.reason})` : "Context compacted";
   }
   if (type === "agent-switched") {
     const agent = asString(part.agent);

@@ -16,6 +16,7 @@
               :tool-input-title="mergedLabels.toolInputTitle"
               :tool-name-label="mergedLabels.toolNameLabel"
               :tool-code-toggle-label="mergedLabels.toolCodeToggleLabel"
+              :compaction-labels="compactionLabels"
               @toggle-reasoning="toggleReasoning(timeline.item.id, timeline.item.isStreaming)"
               @file-open="(path) => emit('file-open', path)"
             />
@@ -29,6 +30,7 @@
             :tool-input-title="mergedLabels.toolInputTitle"
             :tool-name-label="mergedLabels.toolNameLabel"
             :tool-code-toggle-label="mergedLabels.toolCodeToggleLabel"
+            :compaction-labels="compactionLabels"
             @toggle-reasoning="toggleReasoning(timeline.item.id, timeline.item.isStreaming)"
             @file-open="(path) => emit('file-open', path)"
           />
@@ -118,6 +120,7 @@ import { computed, nextTick, ref, useSlots, watch } from "vue";
 
 import {
   DEFAULT_CHAT_MESSAGE_LIST_LABELS,
+  type ChatCompactionLabels,
   type ChatMessageListLabels,
   type ChatTimelineItem,
   type ChatWaitingReason,
@@ -140,6 +143,7 @@ const props = defineProps<{
   lastError: string | null;
   lastErrorRaw?: string | null;
   labels?: Partial<ChatMessageListLabels>;
+  compactionLabels?: ChatCompactionLabels;
 }>();
 
 const emit = defineEmits<{
