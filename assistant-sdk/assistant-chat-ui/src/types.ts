@@ -1,4 +1,50 @@
-export type ChatRenderItemType = "text" | "image" | "tool" | "reasoning" | "step" | "unknown";
+export type ChatRenderItemType = "text" | "image" | "tool" | "reasoning" | "step" | "compaction" | "unknown";
+
+export type ChatCompactionStatus = "running" | "completed" | "failed";
+
+export interface ChatCompactionTokens {
+  input?: number;
+  output?: number;
+  reasoning?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
+export interface ChatCompactionMeta {
+  status: ChatCompactionStatus;
+  reason?: string;
+  summary?: string;
+  error?: string;
+  errorType?: string;
+  usageText?: string;
+  tokens?: ChatCompactionTokens;
+  model?: string;
+  native?: boolean;
+}
+
+export interface ChatCompactionLabels {
+  running?: string;
+  completed?: string;
+  failed?: string;
+  cancelled?: string;
+  interrupted?: string;
+  reasonAuto?: string;
+  reasonManual?: string;
+  showSummary?: string;
+  hideSummary?: string;
+}
+
+export const DEFAULT_CHAT_COMPACTION_LABELS: ChatCompactionLabels = {
+  running: "Compacting context…",
+  completed: "Context compacted",
+  failed: "Context compaction failed",
+  cancelled: "Context compaction cancelled",
+  interrupted: "Context compaction interrupted",
+  reasonAuto: "auto",
+  reasonManual: "manual",
+  showSummary: "Summary",
+  hideSummary: "Hide summary",
+};
 
 export interface ChatImageInfo {
   url: string;
@@ -64,6 +110,8 @@ export interface ChatRenderItem {
   callID?: string;
   image?: ChatImageInfo;
   toolDisplay?: Partial<ChatToolDisplayMeta>;
+  /** Structured compaction metadata when `type === "compaction"`. */
+  compaction?: ChatCompactionMeta;
   raw?: unknown;
   isStreaming: boolean;
 }

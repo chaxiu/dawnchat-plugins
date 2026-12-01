@@ -20,11 +20,18 @@
     @toggle="emit('toggle-reasoning')"
   />
   <ChatPartStep v-else-if="item.type === 'step'" :text="item.text" />
+  <ChatPartCompaction
+    v-else-if="item.type === 'compaction'"
+    :compaction="item.compaction"
+    :text="item.text"
+    :labels="compactionLabels"
+  />
   <ChatPartUnknown v-else :text="item.text" :part-type="item.partType" :raw="item.raw" />
 </template>
 
 <script setup lang="ts">
-import type { ChatRenderItem } from "../types";
+import type { ChatCompactionLabels, ChatRenderItem } from "../types";
+import ChatPartCompaction from "./ChatPartCompaction.vue";
 import ChatPartImage from "./ChatPartImage.vue";
 import ChatPartReasoning from "./ChatPartReasoning.vue";
 import ChatPartStep from "./ChatPartStep.vue";
@@ -39,6 +46,7 @@ defineProps<{
   toolInputTitle?: string;
   toolNameLabel?: string;
   toolCodeToggleLabel?: string;
+  compactionLabels?: ChatCompactionLabels;
 }>();
 
 const emit = defineEmits<{

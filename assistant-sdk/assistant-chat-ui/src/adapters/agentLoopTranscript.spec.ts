@@ -687,10 +687,12 @@ describe("agentLoopTranscriptToTimelineItems", () => {
     const items = agentLoopTranscriptToTimelineItems(transcript, { isRunning: false });
     expect(items.map((item) => (item.kind === "part" ? `${item.role}:${item.item.type}:${item.item.text}` : item.kind))).toEqual([
       "system:step:Skill loaded · vue",
-      "system:step:Context compacted (auto)",
+      "system:compaction:Context compacted (auto)",
       "system:step:Switched agent to coding",
       "system:step:Switched model to openai/gpt-5",
       "system:step:Switched workspace to /repo",
     ]);
+    const compaction = items[1];
+    expect(compaction?.kind === "part" ? compaction.item.compaction?.status : null).toBe("completed");
   });
 });
