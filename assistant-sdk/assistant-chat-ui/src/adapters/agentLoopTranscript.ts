@@ -1,10 +1,12 @@
 import type {
   ChatImageInfo,
+  ChatMessageTimeMeta,
   ChatRenderItem,
   ChatTimelineItem,
   ChatToolDisplayMeta,
 } from "../types";
 import { extractLocalCliTaskInfo } from "./localCliTaskInfo";
+import { decorateChatTimelineTimestamps, normalizeChatTimestamp } from "../chatTimestamps";
 import {
   buildExecuteCodeModeDisplay,
   buildShellToolDisplay,
@@ -40,6 +42,13 @@ export interface AgentLoopLikeToolCall {
   input?: unknown;
 }
 
+export interface AgentLoopLikeMessageTimestamps {
+  /** Message creation time; accepts epoch ms or seconds and is normalized defensively. */
+  createdAt?: number;
+  /** Message completion time; accepts epoch ms or seconds and is normalized defensively. */
+  completedAt?: number;
+}
+
 export interface AgentLoopLikeMessagePart {
   id: string;
   type: string;
@@ -53,7 +62,7 @@ export interface AgentLoopLikeMessagePart {
   [key: string]: unknown;
 }
 
-export interface AgentLoopLikeAssistantMessage {
+export interface AgentLoopLikeAssistantMessage extends AgentLoopLikeMessageTimestamps {
   role: "assistant";
   content: unknown;
   toolCalls?: AgentLoopLikeToolCall[];
@@ -61,7 +70,7 @@ export interface AgentLoopLikeAssistantMessage {
   parts?: AgentLoopLikeMessagePart[];
 }
 
-export interface AgentLoopLikeToolMessage {
+export interface AgentLoopLikeToolMessage extends AgentLoopLikeMessageTimestamps {
   role: "tool";
   content: unknown;
   name?: string;
@@ -69,7 +78,7 @@ export interface AgentLoopLikeToolMessage {
   parts?: AgentLoopLikeMessagePart[];
 }
 
-export interface AgentLoopLikeUserOrSystemMessage {
+export interface AgentLoopLikeUserOrSystemMessage extends AgentLoopLikeMessageTimestamps {
   role: "user" | "system";
   content: unknown;
   name?: string;
@@ -84,6 +93,8 @@ export type AgentLoopLikeMessage =
 export interface AgentLoopTranscriptToTimelineItemsOptions {
   isRunning: boolean;
   getToolDescription?: (toolName: string) => string;
+  /** Gap threshold before an extra time divider is inserted (defaults to 30 minutes). */
+  timeDividerGapMs?: number;
 }
 
 export interface AgentLoopTranscriptProjection {
@@ -117,6 +128,15 @@ function toRecord(value: unknown): Record<string, unknown> {
     return {};
   }
   return value as Record<string, unknown>;
+}
+
+function toMessageTimeMeta(message: AgentLoopLikeMessage): ChatMessageTimeMeta | undefined {
+  const createdAt = normalizeChatTimestamp(message.createdAt);
+  const completedAt = normalizeChatTimestamp(message.completedAt);
+  if (createdAt === undefined && completedAt === undefined) {
+    return undefined;
+  }
+  return { createdAt, completedAt };
 }
 
 function partMime(part: Record<string, unknown> | AgentLoopLikeMessagePart): string {
@@ -417,7 +437,8 @@ function appendPartTimelineItems(
   parts: AgentLoopLikeMessagePart[],
   options: AgentLoopTranscriptToTimelineItemsOptions,
   index: number,
-  isCurrentAssistantTurn: boolean
+  isCurrentAssistantTurn: boolean,
+  time?: ChatMessageTimeMeta
 ) {
   parts.forEach((part, partIndex) => {
     const id = String(part.id || `${role}-part-${index}-${partIndex}`);
@@ -453,6 +474,7 @@ function appendPartTimelineItems(
         kind: "part",
         role,
         item: toolItem,
+        ...(time ? { time } : {}),
       });
       return;
     }
@@ -481,6 +503,7 @@ function appendPartTimelineItems(
             raw: part,
             isStreaming: false,
           },
+          ...(time ? { time } : {}),
         });
         return;
       }
@@ -496,6 +519,7 @@ function appendPartTimelineItems(
           raw: part,
           isStreaming: false,
         },
+        ...(time ? { time } : {}),
       });
       return;
     }
@@ -530,6 +554,7 @@ function appendPartTimelineItems(
                 isCurrentAssistantTurn,
               }),
       },
+      ...(time ? { time } : {}),
     });
   });
 }
@@ -572,10 +597,11 @@ export function projectAgentLoopTranscript(
   transcript.forEach((message, index) => {
     const parts = Array.isArray(message.parts) ? message.parts.filter((part): part is AgentLoopLikeMessagePart => Boolean(part)) : [];
     const isCurrentAssistantTurn = options.isRunning && index === lastAssistantIndex;
+    const messageTime = toMessageTimeMeta(message);
 
     if (message.role === "user") {
       if (parts.length > 0) {
-        appendPartTimelineItems(items, toolItemByCallId, "user", parts, options, index, false);
+        appendPartTimelineItems(items, toolItemByCallId, "user", parts, options, index, false, messageTime);
         return;
       }
       const userText = typeof message.content === "string" ? message.content : stringifyContent(message.content);
@@ -607,13 +633,14 @@ export function projectAgentLoopTranscript(
           text: userText,
           isStreaming: false,
         },
+        ...(messageTime ? { time: messageTime } : {}),
       });
       return;
     }
 
     if (message.role === "system") {
       if (parts.length > 0) {
-        appendPartTimelineItems(items, toolItemByCallId, "system", parts, options, index, false);
+        appendPartTimelineItems(items, toolItemByCallId, "system", parts, options, index, false, messageTime);
         return;
       }
       const systemText =
@@ -648,7 +675,8 @@ export function projectAgentLoopTranscript(
           parts,
           options,
           index,
-          isCurrentAssistantTurn
+          isCurrentAssistantTurn,
+          messageTime
         );
         return;
       }
@@ -664,6 +692,7 @@ export function projectAgentLoopTranscript(
             text: assistantText,
             isStreaming: isCurrentAssistantTurn,
           },
+          ...(messageTime ? { time: messageTime } : {}),
         });
       }
 
@@ -690,6 +719,7 @@ export function projectAgentLoopTranscript(
             kind: "part",
             role: "assistant",
             item,
+            ...(messageTime ? { time: messageTime } : {}),
           });
         });
       }
@@ -749,6 +779,7 @@ export function projectAgentLoopTranscript(
           }),
           isStreaming: false,
         },
+        ...(messageTime ? { time: messageTime } : {}),
       });
     }
   });
@@ -764,7 +795,10 @@ export function projectAgentLoopTranscript(
   }
 
   return {
-    timelineItems: items,
+    timelineItems: decorateChatTimelineTimestamps(items, {
+      timeDividerGapMs: options.timeDividerGapMs,
+      isStreaming: options.isRunning,
+    }),
     activeReasoningItemId,
   };
 }

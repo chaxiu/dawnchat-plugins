@@ -147,11 +147,41 @@ export interface ChatTodoItem {
   status: string;
 }
 
+/** Normalized (epoch ms) creation/completion stamps carried by a projected message. */
+export interface ChatMessageTimeMeta {
+  createdAt?: number;
+  completedAt?: number;
+}
+
+/** Start/end stamps of one continuous assistant turn, rendered as a single tail note. */
+export interface ChatTurnTimeMeta {
+  startedAt: number;
+  completedAt?: number;
+}
+
 export interface ChatTimelinePart {
   id: string;
   kind: "part";
   role: string;
   item: ChatRenderItem;
+  /** Present only when the source message supplied a valid timestamp. */
+  time?: ChatMessageTimeMeta;
+  /** Present only on the last part of a continuous assistant turn. */
+  turnTime?: ChatTurnTimeMeta;
+}
+
+export interface ChatTimelineTimeDivider {
+  id: string;
+  kind: "time-divider";
+  /** Epoch ms of the anchored message this divider sits above. */
+  at: number;
+}
+
+export interface ChatTimestampLabels {
+  today: string;
+  yesterday: string;
+  started: string;
+  completed: string;
 }
 
 export interface ChatTimelinePermission {
@@ -230,7 +260,8 @@ export type ChatTimelineItem =
   | ChatTimelineQuestion
   | ChatTimelineTodo
   | ChatTimelineTask
-  | ChatTimelineFileEdit;
+  | ChatTimelineFileEdit
+  | ChatTimelineTimeDivider;
 
 export type ChatWaitingReason =
   | ""
