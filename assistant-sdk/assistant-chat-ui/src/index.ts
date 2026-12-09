@@ -1,6 +1,7 @@
 import "./styles/chat.css";
 
 export * from "./adapters/agentLoopTranscript";
+export * from "./chatTimestamps";
 export { default as AssistantAiOrb } from "./components/AssistantAiOrb.vue";
 export { default as AssistantChatChrome } from "./components/AssistantChatChrome.vue";
 export { default as AssistantChatSettingsFields } from "./components/AssistantChatSettingsFields.vue";

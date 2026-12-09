@@ -5,9 +5,22 @@
     </div>
 
     <template v-for="timeline in presentedTimelineItems" :key="timeline.id">
-      <div v-if="timeline.kind === 'part'" class="msg-item-row" :class="timeline.role === 'user' ? 'user' : 'assistant-flat'">
+      <div v-if="timeline.kind === 'time-divider'" class="time-divider" :title="formatChatFullTimestamp(timeline.at)">
+        <span class="time-divider-label">{{ dividerLabel(timeline.at) }}</span>
+      </div>
+
+      <div
+        v-if="timeline.kind === 'part'"
+        class="msg-item-row"
+        :class="timeline.role === 'user' ? 'user' : 'assistant-flat'"
+      >
         <template v-if="timeline.role === 'user'">
-          <span class="msg-role">{{ mergedLabels.userLabel }}</span>
+          <span class="msg-role">
+            <span v-if="userTimeLabel(timeline)" class="msg-time" :title="userTimeTitle(timeline)">{{
+              userTimeLabel(timeline)
+            }}</span>
+            <span class="msg-role-label">{{ mergedLabels.userLabel }}</span>
+          </span>
           <div class="msg-item">
             <ChatMessagePartRenderer
               :item="timeline.item"
@@ -34,6 +47,9 @@
             @toggle-reasoning="toggleReasoning(timeline.item.id, timeline.item.isStreaming)"
             @file-open="(path) => emit('file-open', path)"
           />
+          <span v-if="turnTimeLabel(timeline)" class="turn-time" :title="turnTimeTitle(timeline)">{{
+            turnTimeLabel(timeline)
+          }}</span>
         </template>
       </div>
 
@@ -123,8 +139,17 @@ import {
   type ChatCompactionLabels,
   type ChatMessageListLabels,
   type ChatTimelineItem,
+  type ChatTimelinePart,
+  type ChatTimestampLabels,
   type ChatWaitingReason,
 } from "../types";
+import {
+  decorateChatTimelineTimestamps,
+  formatChatClock,
+  formatChatDividerLabel,
+  formatChatFullTimestamp,
+  formatChatTurnTitle,
+} from "../chatTimestamps";
 import { useStreamingPresentation } from "../useStreamingPresentation";
 import ChatAssistantWaiting from "./ChatAssistantWaiting.vue";
 import ChatMessagePartRenderer from "./ChatMessagePartRenderer.vue";
@@ -134,17 +159,28 @@ import ChatFileEditCard from "./ChatFileEditCard.vue";
 import ChatTaskCard from "./ChatTaskCard.vue";
 import ChatTodoDock from "./ChatTodoDock.vue";
 
-const props = defineProps<{
-  timelineItems: ChatTimelineItem[];
-  activeReasoningItemId: string;
-  isStreaming: boolean;
-  waitingReason: ChatWaitingReason;
-  canSwitchPlanToBuild: boolean;
-  lastError: string | null;
-  lastErrorRaw?: string | null;
-  labels?: Partial<ChatMessageListLabels>;
-  compactionLabels?: ChatCompactionLabels;
-}>();
+const props = withDefaults(
+  defineProps<{
+    timelineItems: ChatTimelineItem[];
+    activeReasoningItemId: string;
+    isStreaming: boolean;
+    waitingReason: ChatWaitingReason;
+    canSwitchPlanToBuild: boolean;
+    lastError: string | null;
+    lastErrorRaw?: string | null;
+    labels?: Partial<ChatMessageListLabels>;
+    compactionLabels?: ChatCompactionLabels;
+    /** Toggles the minimal timestamp layers (defaults to true; no timestamps means no extra DOM). */
+    showTimestamps?: boolean;
+    /** Gap before an extra centered divider is inserted (defaults to 30 minutes). */
+    timeDividerGapMs?: number;
+    /** BCP-47 locale used for clock/date formatting; defaults to the runtime locale. */
+    locale?: string;
+    /** Overrides for natural timestamp wording (today / yesterday / started / completed). */
+    timestampLabels?: Partial<ChatTimestampLabels>;
+  }>(),
+  { showTimestamps: true }
+);
 
 const emit = defineEmits<{
   permission: [id: string, response: "once" | "always" | "reject", remember?: boolean];
@@ -164,7 +200,42 @@ const shouldAutoScroll = ref(true);
 const isScrollingDown = ref(false);
 const lastScrollTop = ref(0);
 const timelineItemsRef = computed(() => props.timelineItems);
-const { presentedTimelineItems, hasPendingPlayback } = useStreamingPresentation(timelineItemsRef);
+const { presentedTimelineItems: presentedRawTimelineItems, hasPendingPlayback } =
+  useStreamingPresentation(timelineItemsRef);
+
+const presentedTimelineItems = computed<ChatTimelineItem[]>(() =>
+  decorateChatTimelineTimestamps(presentedRawTimelineItems.value, {
+    enabled: props.showTimestamps,
+    timeDividerGapMs: props.timeDividerGapMs,
+    isStreaming: props.isStreaming,
+  })
+);
+
+function dividerLabel(at: number): string {
+  return formatChatDividerLabel(at, { locale: props.locale, labels: props.timestampLabels });
+}
+
+function userTimeLabel(timeline: ChatTimelinePart): string {
+  const createdAt = timeline.time?.createdAt;
+  return createdAt === undefined ? "" : formatChatClock(createdAt, props.locale);
+}
+
+function userTimeTitle(timeline: ChatTimelinePart): string {
+  const createdAt = timeline.time?.createdAt;
+  return createdAt === undefined ? "" : formatChatFullTimestamp(createdAt);
+}
+
+function turnTimeLabel(timeline: ChatTimelinePart): string {
+  const turn = timeline.turnTime;
+  if (!turn) return "";
+  return formatChatClock(turn.completedAt ?? turn.startedAt, props.locale);
+}
+
+function turnTimeTitle(timeline: ChatTimelinePart): string {
+  const turn = timeline.turnTime;
+  if (!turn) return "";
+  return formatChatTurnTitle(turn, { locale: props.locale, labels: props.timestampLabels });
+}
 
 const mergedLabels = computed<ChatMessageListLabels>(() => ({
   ...DEFAULT_CHAT_MESSAGE_LIST_LABELS,
@@ -256,6 +327,9 @@ const renderActivitySignature = computed(() => {
       last.fileEdit.files.map((file) => `${file.path}:${file.unifiedDiff.length}`).join("|"),
     ].join(":");
   }
+  if (last.kind === "time-divider") {
+    return ["time-divider", presentedTimelineItems.value.length, last.id, String(last.at)].join(":");
+  }
   return [
     "question",
     presentedTimelineItems.value.length,
@@ -345,6 +419,53 @@ const handleScroll = () => {
   font-size: 0.75rem;
   color: var(--color-text-secondary);
   padding: 0 0.1rem;
+}
+
+.msg-time,
+.turn-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+  opacity: 0.65;
+  transition: opacity 0.15s ease;
+  white-space: nowrap;
+}
+
+.msg-time {
+  margin-right: 0.4rem;
+}
+
+.msg-time:hover,
+.turn-time:hover {
+  opacity: 1;
+}
+
+.turn-time {
+  align-self: flex-start;
+  padding: 0 0.1rem;
+}
+
+.time-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.1rem 0;
+  color: var(--color-text-secondary);
+}
+
+.time-divider::before,
+.time-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--color-border) 70%, transparent);
+}
+
+.time-divider-label {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  opacity: 0.85;
 }
 
 .msg-item {

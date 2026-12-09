@@ -94,6 +94,9 @@ const activitySignature = computed(() => {
             item.fileEdit.files.map((file) => `${file.path}:${file.additions}:${file.deletions}`).join("|"),
           ].join(":");
         }
+        if (item.kind === "time-divider") {
+          return [item.kind, item.id, String(item.at)].join(":");
+        }
         return [item.kind, item.id, item.question.id].join(":");
       })
       .join(";"),
